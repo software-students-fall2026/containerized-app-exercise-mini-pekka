@@ -19,7 +19,9 @@ def show(monkeypatch, make_hand):
     """Call show(fingers) to set what the fake camera sees. None means no hands."""
 
     def _show(fingers, label="Left"):
-        found = [] if fingers is None else [{"label": label, "points": make_hand(fingers)}]
+        found = (
+            [] if fingers is None else [{"label": label, "points": make_hand(fingers)}]
+        )
         monkeypatch.setattr(hands, "find_hands", lambda _jpeg: (found, 1.0))
 
     return _show

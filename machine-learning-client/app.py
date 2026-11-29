@@ -86,7 +86,9 @@ def create_app(db=None, clock=monotonic_ms):
     def analyze():
         """Run hand tracking on one frame and return what should be playing."""
         try:
-            session_id, jpeg, key, scale = read_frame(request.get_json(silent=True) or {})
+            session_id, jpeg, key, scale = read_frame(
+                request.get_json(silent=True) or {}
+            )
             found, aspect = hands.find_hands(jpeg)
         except ValueError as err:
             return jsonify(error=str(err)), 400
