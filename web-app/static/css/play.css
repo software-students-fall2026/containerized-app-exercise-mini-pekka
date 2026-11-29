@@ -245,3 +245,17 @@ input {
 output {
   text-align: right;
 }
+
+.bar .bar-link {
+  color: inherit;
+  padding: 5px 12px;
+  font-size: 11px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.bar .bar-link:hover,
+.bar .bar-link:focus-visible {
+  outline: 1px solid currentColor;
+}

@@ -14,6 +14,11 @@ def create_app(config=None):
         """Play page."""
         return render_template("play.html")
 
+    @app.route("/history")
+    def history():
+        """Show past playing sessions and replay controls."""
+        return render_template("history.html")
+
     return app
 
 
