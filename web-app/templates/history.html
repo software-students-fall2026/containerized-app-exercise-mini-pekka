@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>History · Gesture Piano</title>
+  <style>
+  :root {
+    color-scheme: dark;
+    background: #000;
+    color: #fff;
+    font: 12px/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --line: rgba(255, 255, 255, .25);
+    --muted: #aaa;
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  a { color: inherit; }
+  button, select { font: inherit; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 1px solid #fff; outline-offset: 4px; }
+
+  header { border-bottom: 1px solid var(--line); }
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 16px 24px;
+  }
+
+  nav strong { margin-right: auto; }
+  nav a { padding: 5px 12px; text-decoration: none; }
+  nav [aria-current="page"] { border: 1px solid var(--muted); }
+
+  nav, h1, h2, h3, dt, .controls label, .controls button, .button {
+    font-size: 11px;
+    font-weight: normal;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+  }
+
+  main { padding: 28px 24px; }
+  h1, h2, h3 { margin: 0 0 12px; }
+  h2, h3, dt, .muted, time { color: var(--muted); }
+  h3 { margin-top: 24px; }
+  p { margin: 0 0 12px; }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: 650px;
+    margin: 24px 0 32px;
+  }
+
+  .stats > div {
+    border-block: 1px solid var(--line);
+    padding: 12px 12px 12px 0;
+  }
+
+  dd { margin: 6px 0 0; font-size: 24px; font-variant-numeric: tabular-nums; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(180px, 250px) minmax(0, 1fr);
+    gap: 40px;
+    max-width: 960px;
+  }
+
+  .panel { min-width: 0; }
+  ul, ol { list-style: none; margin: 0; padding: 0; }
+
+  button, select, .button {
+    color: inherit;
+    background: #000;
+    border: 1px solid var(--line);
+    border-radius: 0;
+    padding: 5px 12px;
+  }
+
+  button, .button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .primary { border-color: var(--muted); }
+  .button { display: inline-block; text-decoration: none; }
+
+  .session {
+    width: 100%;
+    padding: 10px 8px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    text-align: left;
+  }
+
+  .session span { display: block; margin-top: 3px; color: var(--muted); }
+  .session[aria-pressed="true"] {
+    background: #151515;
+    box-shadow: inset 2px 0 #fff;
+  }
+
+  .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  progress {
+    display: block;
+    width: 100%;
+    height: 3px;
+    margin: 16px 0 8px;
+    accent-color: #fff;
+  }
+
+  time, #elapsed { font-variant-numeric: tabular-nums; }
+  .timeline li {
+    display: grid;
+    grid-template-columns: 48px 1fr;
+    padding: 9px 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .timeline li.active { background: #fff; color: #000; }
+  .timeline li.active time { color: inherit; }
+
+  @media (max-width: 620px) {
+    nav { gap: 12px; padding-inline: 16px; }
+    main { padding-inline: 16px; }
+    .layout { grid-template-columns: 1fr; gap: 24px; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main navigation">
+      <strong>Gesture Piano</strong>
+      <a href="{{ url_for('play') }}">Play</a>
+      <a href="{{ url_for('history') }}" aria-current="page">History</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Session history</h1>
+    <p class="muted">Showing sample sessions.</p>
+
+    <section id="empty" class="panel" hidden>
+      <h2>No sessions yet</h2>
+      <p class="muted">Start a session to see your playing history here.</p>
+      <a class="button primary" href="{{ url_for('play') }}">Start playing</a>
+    </section>
+
+    <div id="history-content" hidden>
+      <dl class="stats" aria-label="Session statistics">
+        <div class="panel"><dt>Average length</dt><dd id="average"></dd></div>
+        <div class="panel"><dt>Longest session</dt><dd id="longest"></dd></div>
+        <div class="panel"><dt>Most played chord</dt><dd id="favorite"></dd></div>
+      </dl>
+
+      <div class="layout">
+        <section class="panel">
+          <h2>Past sessions</h2>
+          <ul id="sessions"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="session-title">
+          <h2 id="session-title"></h2>
+          <p id="session-meta" class="muted"></p>
+          <div class="controls">
+            <button id="playback" class="primary" type="button">Play replay</button>
+            <button id="restart" type="button">Restart</button>
+            <label for="speed">Speed</label>
+            <select id="speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+            </select>
+          </div>
+          <progress id="progress" aria-label="Replay progress"></progress>
+          <span id="elapsed" class="muted"></span>
+          <p id="audio-error" role="status"></p>
+          <h3>Chord timeline</h3>
+          <ol id="timeline" class="timeline"></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    // Each event has an offset in seconds, a label, and MIDI notes.
+    // An empty note array marks silence.
+    const sessions = [
+      {
+        date: "Nov 28, 2026", key: "C major", duration: 12, dropouts: 0,
+        events: [
+          { at: 0, chord: "C", notes: [60, 64, 67] },
+          { at: 3, chord: "Am", notes: [57, 60, 64] },
+          { at: 6, chord: "F", notes: [53, 57, 60] },
+          { at: 9, chord: "G", notes: [55, 59, 62] },
+        ],
+      },
+      {
+        date: "Nov 27, 2026", key: "A minor", duration: 9, dropouts: 1,
+        events: [
+          { at: 0, chord: "Am", notes: [57, 60, 64] },
+          { at: 3, chord: "Silence", notes: [] },
+          { at: 5, chord: "C", notes: [60, 64, 67] },
+          { at: 7, chord: "Am", notes: [57, 60, 64] },
+        ],
+      },
+    ];
+
+    const byId = (id) => document.getElementById(id);
+    const playback = byId("playback");
+    const progress = byId("progress");
+    const timeline = byId("timeline");
+
+    let selected = sessions[0];
+    let position = 0;
+    let speed = 1;
+    let playing = false;
+    let frameId;
+    let lastTick = 0;
+    let activeEvent = -1;
+    let audioContext;
+    let voices = [];
+
+    function formatTime(seconds) {
+      const whole = Math.floor(seconds);
+      return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+    }
+
+    function stopSound() {
+      for (const { oscillator, gain } of voices) {
+        const now = audioContext.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setTargetAtTime(0, now, 0.015);
+        oscillator.stop(now + 0.08);
+      }
+      voices = [];
+    }
+
+    function soundNotes(notes) {
+      stopSound();
+      for (const note of notes) {
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const now = audioContext.currentTime;
+
+        oscillator.type = "triangle";
+        oscillator.frequency.value = 440 * 2 ** ((note - 69) / 12);
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(0.045, now + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.012, now + 0.8);
+
+        oscillator.connect(gain).connect(audioContext.destination);
+        oscillator.onended = () => {
+          oscillator.disconnect();
+          gain.disconnect();
+        };
+        oscillator.start();
+        voices.push({ oscillator, gain });
+      }
+    }
+
+    function updateProgress() {
+      progress.value = position;
+      byId("elapsed").textContent =
+        `${formatTime(position)} / ${formatTime(selected.duration)}`;
+    }
+
+    function pause() {
+      playing = false;
+      cancelAnimationFrame(frameId);
+      stopSound();
+      playback.textContent = position >= selected.duration ? "Replay" : "Play replay";
+    }
+
+    function reset() {
+      pause();
+      position = 0;
+      activeEvent = -1;
+      playback.textContent = "Play replay";
+      timeline.querySelector(".active")?.classList.remove("active");
+      updateProgress();
+    }
+
+    function tick(now) {
+      position = Math.min(
+        selected.duration,
+        position + (now - lastTick) * speed / 1000,
+      );
+      lastTick = now;
+      updateProgress();
+
+      if (position >= selected.duration) {
+        pause();
+        return;
+      }
+
+      const nextEvent = selected.events.findLastIndex((event) => event.at <= position);
+      if (nextEvent !== activeEvent) {
+        timeline.children[activeEvent]?.classList.remove("active");
+        activeEvent = nextEvent;
+        timeline.children[activeEvent]?.classList.add("active");
+        soundNotes(selected.events[activeEvent]?.notes ?? []);
+      }
+
+      frameId = requestAnimationFrame(tick);
+    }
+
+    function showSession(session, button) {
+      pause();
+      selected = session;
+      progress.max = session.duration;
+      byId("session-title").textContent = session.date;
+      byId("session-meta").textContent =
+        `${session.key} · ${formatTime(session.duration)} · ${session.dropouts} tracking dropouts`;
+
+      timeline.replaceChildren(...session.events.map((event) => {
+        const row = document.createElement("li");
+        const time = document.createElement("time");
+        time.textContent = formatTime(event.at);
+        row.append(time, event.chord);
+        return row;
+      }));
+
+      for (const item of byId("sessions").querySelectorAll("button")) {
+        item.setAttribute("aria-pressed", String(item === button));
+      }
+      reset();
+    }
+
+    function showStats() {
+      const durations = sessions.map((session) => session.duration);
+      const total = durations.reduce((sum, duration) => sum + duration, 0);
+      byId("average").textContent = formatTime(Math.round(total / sessions.length));
+      byId("longest").textContent = formatTime(Math.max(...durations));
+
+      const counts = new Map();
+      for (const { events } of sessions) {
+        for (const { chord, notes } of events) {
+          if (notes.length) counts.set(chord, (counts.get(chord) ?? 0) + 1);
+        }
+      }
+      const [favorite] = [...counts].sort((a, b) => b[1] - a[1]);
+      byId("favorite").textContent = favorite?.[0] ?? "—";
+    }
+
+    function init() {
+      byId("empty").hidden = sessions.length > 0;
+      byId("history-content").hidden = sessions.length === 0;
+      if (!sessions.length) return;
+
+      showStats();
+      for (const session of sessions) {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        const meta = document.createElement("span");
+        button.type = "button";
+        button.className = "session";
+        meta.textContent = `${session.key} · ${formatTime(session.duration)}`;
+        button.append(session.date, meta);
+        button.addEventListener("click", () => showSession(session, button));
+        row.append(button);
+        byId("sessions").append(row);
+      }
+      showSession(sessions[0], byId("sessions").querySelector("button"));
+
+      playback.addEventListener("click", async () => {
+        if (playing) {
+          pause();
+          return;
+        }
+
+        playback.disabled = true;
+        byId("audio-error").textContent = "";
+        try {
+          audioContext ??= new AudioContext();
+          await audioContext.resume();
+          if (position >= selected.duration) reset();
+          timeline.children[activeEvent]?.classList.remove("active");
+          activeEvent = -1;
+          playing = true;
+          playback.textContent = "Pause";
+          lastTick = performance.now();
+          frameId = requestAnimationFrame(tick);
+        } catch {
+          byId("audio-error").textContent = "Audio couldn't start. Try pressing Play again.";
+        } finally {
+          playback.disabled = false;
+        }
+      });
+
+      byId("restart").addEventListener("click", reset);
+      byId("speed").addEventListener("change", (event) => {
+        speed = Number(event.target.value);
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && playing) pause();
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
