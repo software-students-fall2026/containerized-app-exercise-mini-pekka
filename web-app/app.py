@@ -2,12 +2,11 @@
 
 import os
 
+from flask import Flask, render_template
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 from history_data import load_history
-
-from flask import Flask, render_template
 
 
 def create_app(config=None):
