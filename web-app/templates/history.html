@@ -135,7 +135,9 @@
 
   <main>
     <h1>Session history</h1>
-    <p class="muted">Showing sample sessions.</p>
+    {% if history_error %}
+      <p role="alert">Couldn’t load saved sessions. Refresh to try again.</p>
+    {% endif %}
 
     <section id="empty" class="panel" hidden>
       <h2>No sessions yet</h2>
@@ -180,29 +182,9 @@
     </div>
   </main>
 
+  <script id="history-data" type="application/json">{{ sessions | tojson }}</script>
   <script type="module">
-    // Each event has an offset in seconds, a label, and MIDI notes.
-    // An empty note array marks silence.
-    const sessions = [
-      {
-        date: "Nov 28, 2026", key: "C major", duration: 12, dropouts: 0,
-        events: [
-          { at: 0, chord: "C", notes: [60, 64, 67] },
-          { at: 3, chord: "Am", notes: [57, 60, 64] },
-          { at: 6, chord: "F", notes: [53, 57, 60] },
-          { at: 9, chord: "G", notes: [55, 59, 62] },
-        ],
-      },
-      {
-        date: "Nov 27, 2026", key: "A minor", duration: 9, dropouts: 1,
-        events: [
-          { at: 0, chord: "Am", notes: [57, 60, 64] },
-          { at: 3, chord: "Silence", notes: [] },
-          { at: 5, chord: "C", notes: [60, 64, 67] },
-          { at: 7, chord: "Am", notes: [57, 60, 64] },
-        ],
-      },
-    ];
+    const sessions = JSON.parse(document.getElementById("history-data").textContent);
 
     const byId = (id) => document.getElementById(id);
     const playback = byId("playback");
@@ -342,7 +324,7 @@
     }
 
     function init() {
-      byId("empty").hidden = sessions.length > 0;
+      byId("empty").hidden = sessions.length > 0 || {{ history_error | tojson }};
       byId("history-content").hidden = sessions.length === 0;
       if (!sessions.length) return;
 
