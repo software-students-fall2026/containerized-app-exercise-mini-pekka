@@ -1,7 +1,7 @@
 # Gesture Piano
 
 [![ML client CI](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/ml-client.yml/badge.svg)](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/ml-client.yml)
-[![Web app CI (pending)](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/web-app.yml/badge.svg)](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/web-app.yml)
+[![Web app CI](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/web-app.yml/badge.svg)](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/web-app.yml)
 
 Gesture Piano is a browser-based musical instrument that turns left-hand poses seen by a webcam into chords. The browser captures camera frames, a Python machine-learning service analyzes hand landmarks with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and OpenCV, and the browser plays the resulting chords. Sessions and musical events are stored in MongoDB and displayed in a history dashboard.
 
@@ -207,5 +207,5 @@ The coverage commands measure the named production modules rather than test file
 ## Continuous integration
 
 - **ML client:** [`.github/workflows/ml-client.yml`](.github/workflows/ml-client.yml) runs the ML-client tests with an 80% coverage threshold and then builds its Docker image.
+- **Web app:** [`.github/workflows/web-app.yml`](.github/workflows/web-app.yml) runs the web-app tests with an 80% coverage threshold and then builds its Docker image.
 - **Formatting and linting:** [`.github/workflows/lint.yml`](.github/workflows/lint.yml) runs Black and Pylint for both Python subsystems.
-- **Web-app CI (pending):** The badge above links to the planned `.github/workflows/web-app.yml`, which is not present in the current repository. A dedicated web-app build-and-test workflow remains required by the assignment.
