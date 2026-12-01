@@ -3,10 +3,53 @@
 from datetime import datetime, timedelta, timezone
 
 import mongomock
+
+
+def make_event(session_id, offset, name, notes, **fields):
+    """Build a chord or stop event at an offset from the test session start."""
+    return {
+        "session_id": session_id,
+        "t": START + timedelta(seconds=offset),
+        "hand": "left",
+        "type": "chord" if name else "stop",
+        "name": name,
+        "notes": notes,
+        **fields,
+    }
+
+
+def test_history_builds_a_filtered_chronological_replay():
+    """Replay includes in-range left-hand chord changes and stops."""
+    db = mongomock.MongoClient()["history_test"]
+    session_id = db.sessions.insert_one(make_session(START, 12)).inserted_id
+    other_session_id = ObjectId()
+
+    db.events.insert_many(
+        [
+            make_event(str(session_id), 12, None, []),
+            make_event(session_id, 4, "F#", ["F#4", "Bb4", "Db5"]),
+            make_event(str(session_id), 0, "C", ["C4", "E4", "G4"]),
+            make_event(session_id, -1, "C", ["C4"]),
+            make_event(session_id, 13, "C", ["C4"]),
+            make_event(str(other_session_id), 5, "C", ["C4"]),
+            make_event(session_id, 6, "C", ["C4"], hand="right"),
+            make_event(session_id, 7, "C", ["C4"], type="note"),
+        ]
+    )
+
+    history = load_history(db)
+
+    assert len(history) == 1
+    assert history[0]["events"] == [
+        {"at": 0, "chord": "C", "notes": [60, 64, 67]},
+        {"at": 4, "chord": "F#", "notes": [66, 70, 73]},
+        {"at": 12, "chord": "Silence", "notes": []},
+    ]
+
+
 from bson import ObjectId
 
 from history_data import load_history
-
 
 START = datetime(2026, 11, 24, 18, tzinfo=timezone.utc)
 
