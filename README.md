@@ -163,7 +163,20 @@ By the due date, provide course admins the actual values for `MONGO_INITDB_ROOT_
 
 The `sessions` collection stores the session ID, UTC start time, nullable end time, selected key and scale, and dropout count. The `events` collection stores musical changes, including chord and stop events, with their session ID and timestamp. The ML client records events; the web app manages sessions and reads the stored information for history.
 
-The history page is populated by recorded sessions. Sample-data seeding is pending because a seed script is not currently present.
+To load demo sessions and replayable chord events, run this from the repository
+root while Docker Compose is running:
+
+```shell
+docker compose exec ml-client python seed.py
+```
+
+Open [History](http://localhost:5000/history) to see the demo sessions. Running
+the seed command again keeps one copy of each demo session. To remove the demo
+data and keep recorded sessions, run:
+
+```shell
+docker compose exec ml-client python seed.py --clear
+```
 
 ## Development and tests
 
