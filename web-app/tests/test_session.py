@@ -415,3 +415,409 @@ def test_frame_uses_custom_ml_client_url_from_factory_config(db):
         },
         timeout=10,
     )
+
+
+def mark_session_completed(db, session_id, dropouts, ended_at):
+    """Persist a completion directly for idempotency and race-condition tests."""
+    db.sessions.update_one(
+        {"_id": ObjectId(session_id)},
+        {"$set": {"ended_at": ended_at, "dropouts": dropouts}},
+    )
+    return db.sessions.find_one({"_id": ObjectId(session_id)})
+
+
+@pytest.mark.parametrize("dropouts", [3, 0])
+def test_stop_session_persists_ml_completion(client, db, dropouts):
+    """Successful stop persists ML dropouts and returns the completion data."""
+    session_id = create_active_session(client)
+    session_before = db.sessions.find_one({"_id": ObjectId(session_id)})
+    client.application.config["ML_CLIENT_URL"] = "http://ml-client.test:5001/"
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"dropouts": dropouts}
+
+    with patch("app.requests.post", return_value=upstream_response) as post:
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["ok"] is True
+    assert data["session_id"] == session_id
+    assert data["dropouts"] == dropouts
+
+    persisted = db.sessions.find_one({"_id": ObjectId(session_id)})
+    assert persisted["key"] == session_before["key"]
+    assert persisted["scale"] == session_before["scale"]
+    assert persisted["started_at"] == session_before["started_at"]
+    assert persisted["dropouts"] == dropouts
+    assert isinstance(persisted["ended_at"], datetime)
+
+    response_time = datetime.fromisoformat(data["ended_at"])
+    persisted_time = utc_datetime(persisted["ended_at"])
+    assert response_time.tzinfo is not None
+    assert response_time.utcoffset() == timedelta(0)
+    assert abs((response_time - persisted_time).total_seconds()) < 0.001
+
+    post.assert_called_once_with(
+        "http://ml-client.test:5001/session/stop",
+        json={"session_id": session_id},
+        timeout=app_module.ML_CLIENT_TIMEOUT,
+    )
+
+
+@pytest.mark.parametrize(
+    ("request_args", "status", "error"),
+    [
+        ({}, 400, "Request body must be a JSON object."),
+        (
+            {"data": "{", "content_type": "application/json"},
+            400,
+            "Request body must be a JSON object.",
+        ),
+        (
+            {"json": []},
+            400,
+            "Request body must be a JSON object.",
+        ),
+        (
+            {"data": "null", "content_type": "application/json"},
+            400,
+            "Request body must be a JSON object.",
+        ),
+        ({"json": {}}, 400, "A nonempty session_id is required."),
+        (
+            {"json": {"session_id": ""}},
+            400,
+            "A nonempty session_id is required.",
+        ),
+        (
+            {"json": {"session_id": "   "}},
+            400,
+            "A nonempty session_id is required.",
+        ),
+        (
+            {"json": {"session_id": 42}},
+            400,
+            "A nonempty session_id is required.",
+        ),
+        (
+            {"json": {"session_id": "not-an-object-id"}},
+            400,
+            "Invalid session_id.",
+        ),
+    ],
+)
+def test_stop_session_rejects_invalid_requests(client, db, request_args, status, error):
+    """Invalid stop request bodies are rejected without contacting ML."""
+    with patch("app.requests.post") as post:
+        response = client.post("/api/session/stop", **request_args)
+
+    assert response.status_code == status
+    assert response.get_json() == {"error": error}
+    post.assert_not_called()
+    assert db.sessions.count_documents({}) == 0
+
+
+def test_stop_session_returns_not_found_for_unknown_id(client):
+    """An unknown valid ObjectId returns 404 without contacting ML."""
+    with patch("app.requests.post") as post:
+        response = client.post(
+            "/api/session/stop", json={"session_id": str(ObjectId())}
+        )
+
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "Session not found."}
+    post.assert_not_called()
+
+
+def test_stop_session_handles_lookup_failure(client, db):
+    """A session lookup failure returns 503 without contacting ML."""
+    session_id = str(ObjectId())
+    with patch.object(
+        db.sessions,
+        "find_one",
+        side_effect=PyMongoError("private database detail"),
+    ), patch("app.requests.post") as post:
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 503
+    assert response.get_json() == {"error": "Could not load session."}
+    assert "private database detail" not in response.get_data(as_text=True)
+    post.assert_not_called()
+
+
+def test_stop_session_repeats_existing_completion_without_ml(client, db):
+    """A repeated stop returns the persisted completion without modifying it."""
+    session_id = create_active_session(client)
+    completed_at = datetime(2026, 12, 1, 18, 30, 45, 123000, tzinfo=timezone.utc)
+    stored_session = mark_session_completed(
+        db, session_id, dropouts=7, ended_at=completed_at
+    )
+
+    with patch("app.requests.post") as post:
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "ok": True,
+        "session_id": session_id,
+        "dropouts": 7,
+        "ended_at": utc_datetime(stored_session["ended_at"]).isoformat(),
+    }
+    assert db.sessions.find_one({"_id": ObjectId(session_id)}) == stored_session
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ml_result",
+    [
+        {},
+        {"dropouts": -1},
+        {"dropouts": True},
+        {"dropouts": False},
+        {"dropouts": 1.0},
+        {"dropouts": "3"},
+        {"dropouts": None},
+    ],
+)
+def test_stop_session_rejects_invalid_dropout_counts(client, db, ml_result):
+    """Missing or nonnegative-integer violations do not complete the session."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = ml_result
+
+    with patch("app.requests.post", return_value=upstream_response):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 502
+    assert response.get_json() == {
+        "error": "ML client returned an invalid dropout count."
+    }
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "status", "error"),
+    [
+        (
+            requests.Timeout,
+            504,
+            "ML client timed out.",
+        ),
+        (
+            requests.ConnectionError,
+            503,
+            "ML client is unavailable.",
+        ),
+        (
+            requests.RequestException,
+            502,
+            "ML client request failed.",
+        ),
+    ],
+)
+def test_stop_session_handles_ml_request_failures(
+    client, db, exception_type, status, error
+):
+    """Transport failures return safe errors without completing the session."""
+    session_id = create_active_session(client)
+    with patch(
+        "app.requests.post",
+        side_effect=exception_type("private upstream detail"),
+    ):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == status
+    assert response.get_json() == {"error": error}
+    assert "private upstream detail" not in response.get_data(as_text=True)
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("upstream_status", "status", "error"),
+    [
+        (400, 400, "ML client rejected the session stop."),
+        (500, 502, "ML client request failed."),
+    ],
+)
+def test_stop_session_handles_upstream_http_errors(
+    client, db, upstream_status, status, error
+):
+    """Upstream HTTP errors do not finalize the MongoDB session."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=upstream_status, ok=False)
+
+    with patch("app.requests.post", return_value=upstream_response):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == status
+    assert response.get_json() == {"error": error}
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+def test_stop_session_handles_invalid_upstream_json(client, db):
+    """An invalid ML JSON response returns 502 without finalizing the session."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.side_effect = ValueError("private JSON detail")
+
+    with patch("app.requests.post", return_value=upstream_response):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 502
+    assert response.get_json() == {"error": "ML client returned an invalid response."}
+    assert "private JSON detail" not in response.get_data(as_text=True)
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+@pytest.mark.parametrize("ml_result", [[], "dropouts", None, 3])
+def test_stop_session_handles_unexpected_upstream_json(client, db, ml_result):
+    """Non-object ML JSON responses return 502 and leave the session active."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = ml_result
+
+    with patch("app.requests.post", return_value=upstream_response):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 502
+    assert response.get_json() == {"error": "ML client returned an invalid response."}
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+def test_stop_session_handles_update_failure(client, db):
+    """A MongoDB update failure returns 503 and leaves the session incomplete."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"dropouts": 3}
+
+    with patch("app.requests.post", return_value=upstream_response), patch.object(
+        db.sessions,
+        "update_one",
+        side_effect=PyMongoError("private update detail"),
+    ):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 503
+    assert response.get_json() == {"error": "Could not complete session."}
+    assert "private update detail" not in response.get_data(as_text=True)
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+def test_stop_session_returns_other_request_completion(client, db):
+    """A concurrent completion is returned without replacing its values."""
+    session_id = create_active_session(client)
+    other_ended_at = datetime(2026, 12, 1, 18, 35, 10, 456000, tzinfo=timezone.utc)
+    other_dropouts = 9
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"dropouts": 3}
+    original_update_one = db.sessions.update_one
+
+    def complete_before_update(query, _update):
+        assert query == {"_id": ObjectId(session_id), "ended_at": None}
+        original_update_one(
+            {"_id": ObjectId(session_id)},
+            {"$set": {"ended_at": other_ended_at, "dropouts": other_dropouts}},
+        )
+        return original_update_one(query, _update)
+
+    with patch("app.requests.post", return_value=upstream_response), patch.object(
+        db.sessions, "update_one", side_effect=complete_before_update
+    ) as update_one:
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    persisted = db.sessions.find_one({"_id": ObjectId(session_id)})
+    assert response.status_code == 200
+    assert response.get_json()["dropouts"] == other_dropouts
+    assert (
+        response.get_json()["ended_at"]
+        == utc_datetime(persisted["ended_at"]).isoformat()
+    )
+    assert persisted["dropouts"] == other_dropouts
+    update_one.assert_called_once()
+
+
+def test_stop_session_returns_not_found_if_session_disappears(client, db):
+    """A session deleted before conditional update is reported as not found."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"dropouts": 3}
+
+    def delete_before_update(query, update):
+        assert query == {"_id": ObjectId(session_id), "ended_at": None}
+        assert set(update["$set"]) == {"ended_at", "dropouts"}
+        db.sessions.delete_one({"_id": ObjectId(session_id)})
+        return Mock(matched_count=0, modified_count=0)
+
+    with patch("app.requests.post", return_value=upstream_response), patch.object(
+        db.sessions, "update_one", side_effect=delete_before_update
+    ):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "Session not found."}
+
+
+def test_stop_session_reports_unmatched_update_for_active_session(client, db):
+    """An unsuccessful conditional update with no completion returns 503."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"dropouts": 3}
+
+    with patch("app.requests.post", return_value=upstream_response), patch.object(
+        db.sessions,
+        "update_one",
+        return_value=Mock(matched_count=0, modified_count=0),
+    ):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 503
+    assert response.get_json() == {"error": "Could not complete session."}
+    assert db.sessions.find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+def test_stop_session_handles_failure_to_reload_after_unmatched_update(client, db):
+    """A failed reload after an unmatched update returns a database error."""
+    session_id = create_active_session(client)
+    stored_session = db.sessions.find_one({"_id": ObjectId(session_id)})
+    original_find_one = db.sessions.find_one
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"dropouts": 3}
+
+    with patch("app.requests.post", return_value=upstream_response), patch.object(
+        db.sessions,
+        "update_one",
+        return_value=Mock(matched_count=0, modified_count=0),
+    ), patch.object(
+        db.sessions,
+        "find_one",
+        side_effect=[
+            stored_session,
+            PyMongoError("private reload detail"),
+        ],
+    ):
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 503
+    assert response.get_json() == {"error": "Could not complete session."}
+    assert "private reload detail" not in response.get_data(as_text=True)
+    assert original_find_one({"_id": ObjectId(session_id)})["ended_at"] is None
+
+
+def test_stop_session_normalizes_naive_utc_completion_timestamp(client, db):
+    """Repeated-stop responses mark naive MongoDB UTC timestamps as UTC."""
+    session_id = create_active_session(client)
+    naive_ended_at = datetime(2026, 12, 1, 18, 40, 0, 123000)
+    stored_session = mark_session_completed(
+        db, session_id, dropouts=2, ended_at=naive_ended_at
+    )
+
+    with patch("app.requests.post") as post:
+        response = client.post("/api/session/stop", json={"session_id": session_id})
+
+    assert response.status_code == 200
+    ended_at = datetime.fromisoformat(response.get_json()["ended_at"])
+    assert ended_at.tzinfo is not None
+    assert ended_at.utcoffset() == timedelta(0)
+    assert ended_at == naive_ended_at.replace(tzinfo=timezone.utc)
+    assert stored_session["ended_at"].tzinfo is None
+    post.assert_not_called()
