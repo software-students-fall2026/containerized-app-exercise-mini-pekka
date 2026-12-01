@@ -21,36 +21,41 @@ def json_error(message, status):
     return jsonify(error=message), status
 
 
-def validate_frame_request(data):
-    """Validate a frame request without decoding the image."""
+def read_session_id(data):
+    """Get a valid session_id out of a JSON request body."""
     if not isinstance(data, dict):
         return None, json_error("Request body must be a JSON object.", 400)
 
     session_id = data.get("session_id")
-    image = data.get("image")
     if not isinstance(session_id, str) or not session_id.strip():
         return None, json_error("A nonempty session_id is required.", 400)
-    if not isinstance(image, str) or not image:
-        return None, json_error("A nonempty image is required.", 400)
     if not ObjectId.is_valid(session_id):
         return None, json_error("Invalid session_id.", 400)
+    return session_id, None
 
+
+def validate_frame_request(data):
+    """Validate a frame request without decoding the image."""
+    session_id, error = read_session_id(data)
+    if error:
+        return None, error
+
+    image = data.get("image")
+    if not isinstance(image, str) or not image:
+        return None, json_error("A nonempty image is required.", 400)
     return {"session_id": session_id, "image": image}, None
 
 
-def find_active_session(db, session_id, logger):
-    """Find a session and reject missing or already-ended sessions."""
+def find_session(db, session_id, logger):
+    """Load a session by id, or return a 404/503 error."""
     try:
         session = db.sessions.find_one({"_id": ObjectId(session_id)})
     except PyMongoError:
-        logger.exception("Could not load session for frame analysis")
+        logger.exception("Could not load session %s", session_id)
         return None, json_error("Could not load session.", 503)
 
     if session is None:
         return None, json_error("Session not found.", 404)
-    if session.get("ended_at") is not None:
-        return None, json_error("Session has already ended.", 409)
-
     return session, None
 
 
@@ -94,33 +99,6 @@ def post_ml_request(base_url, endpoint, payload, operation, logger):
         return None, json_error("ML client request failed.", 502)
 
     return parse_ml_response(response, operation, logger)
-
-
-def validate_stop_request(data):
-    """Validate a session stop request."""
-    if not isinstance(data, dict):
-        return None, json_error("Request body must be a JSON object.", 400)
-
-    session_id = data.get("session_id")
-    if not isinstance(session_id, str) or not session_id.strip():
-        return None, json_error("A nonempty session_id is required.", 400)
-    if not ObjectId.is_valid(session_id):
-        return None, json_error("Invalid session_id.", 400)
-
-    return session_id, None
-
-
-def find_session(db, session_id, logger):
-    """Find a session without requiring it to still be active."""
-    try:
-        session = db.sessions.find_one({"_id": ObjectId(session_id)})
-    except PyMongoError:
-        logger.exception("Could not load session for termination")
-        return None, json_error("Could not load session.", 503)
-
-    if session is None:
-        return None, json_error("Session not found.", 404)
-    return session, None
 
 
 def session_completion_response(session_id, session):
@@ -174,7 +152,7 @@ def persist_session_completion(db, session_id, dropouts, logger):
 
 def handle_session_stop(db, data, ml_client_url, logger):
     """Stop ML tracking and persist the session completion."""
-    session_id, error = validate_stop_request(data)
+    session_id, error = read_session_id(data)
     if error:
         return error
 
@@ -228,16 +206,16 @@ def create_app(config=None):
         """Create a session using the selected key and scale."""
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
-            return jsonify(error="Request body must be a JSON object."), 400
+            return json_error("Request body must be a JSON object.", 400)
 
         key = data.get("key")
         scale = data.get("scale")
         if not isinstance(key, str) or not isinstance(scale, str):
-            return jsonify(error="Both key and scale are required."), 400
+            return json_error("Both key and scale are required.", 400)
         if key not in SUPPORTED_KEYS:
-            return jsonify(error="Unsupported key."), 400
+            return json_error("Unsupported key.", 400)
         if scale not in SUPPORTED_SCALES:
-            return jsonify(error="Unsupported scale."), 400
+            return json_error("Unsupported scale.", 400)
 
         session = {
             "started_at": datetime.now(timezone.utc),
@@ -261,9 +239,11 @@ def create_app(config=None):
         if error:
             return error
 
-        session, error = find_active_session(db, frame_data["session_id"], app.logger)
+        session, error = find_session(db, frame_data["session_id"], app.logger)
         if error:
             return error
+        if session.get("ended_at") is not None:
+            return json_error("Session has already ended.", 409)
 
         payload = {
             **frame_data,
