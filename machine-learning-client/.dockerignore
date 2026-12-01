@@ -1,0 +1,16 @@
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.coverage
+.coveragerc
+htmlcov
+.env
+tests
+conftest.py
+Pipfile
+Pipfile.lock
+*.task
+*.jpg
+*.jpeg
+*.png
