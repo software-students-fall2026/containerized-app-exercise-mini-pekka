@@ -9,7 +9,6 @@ from pymongo import MongoClient
 
 from music import chord_for
 
-
 SEED_TAG = "gesture-piano-demo-v1"
 DEMO_SESSIONS = (
     ("00000000000000000000d001", "C", "major", 0),

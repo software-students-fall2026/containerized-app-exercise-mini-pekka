@@ -21,10 +21,13 @@ def test_seed_command_creates_replayable_history_without_duplicates(monkeypatch)
     assert db.events.count_documents({}) == 8
 
     for session in sessions:
-        events = list(
-            db.events.find({"session_id": str(session["_id"])}).sort("t", 1)
-        )
-        assert [event["type"] for event in events] == ["chord", "chord", "chord", "stop"]
+        events = list(db.events.find({"session_id": str(session["_id"])}).sort("t", 1))
+        assert [event["type"] for event in events] == [
+            "chord",
+            "chord",
+            "chord",
+            "stop",
+        ]
         assert all(event["notes"] for event in events[:-1])
         assert events[-1]["notes"] == []
         assert session["started_at"] < events[0]["t"]
