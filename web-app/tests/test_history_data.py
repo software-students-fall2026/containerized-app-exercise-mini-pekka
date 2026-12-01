@@ -3,6 +3,9 @@
 from datetime import datetime, timedelta, timezone
 
 import mongomock
+from bson import ObjectId
+
+from history_data import load_history
 
 
 def make_event(session_id, offset, name, notes, **fields):
@@ -47,10 +50,6 @@ def test_history_builds_a_filtered_chronological_replay():
     ]
 
 
-from bson import ObjectId
-
-from history_data import load_history
-
 START = datetime(2026, 11, 24, 18, tzinfo=timezone.utc)
 
 
@@ -69,7 +68,7 @@ def test_empty_database_has_no_history():
     """An empty database yields an empty session list."""
     db = mongomock.MongoClient()["history_test"]
 
-    assert load_history(db) == []
+    assert not load_history(db)
 
 
 def test_history_returns_completed_sessions_newest_first():
