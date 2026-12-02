@@ -56,3 +56,11 @@ def chord_for(key, scale, degree):
             "notes": notes,
         }
     return {"name": root + "m", "numeral": NUMERALS[index].lower(), "notes": notes}
+
+
+def note_for(key, scale, degree):
+    """Return the melody note for a scale degree from 1 to 8."""
+    if not 1 <= degree <= 8:
+        raise ValueError("degree must be between 1 and 8")
+
+    return chord_for(key, scale, degree)["notes"][0]
