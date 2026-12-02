@@ -965,8 +965,6 @@ def test_stop_session_normalizes_naive_utc_completion_timestamp(client, db):
     post.assert_not_called()
 
 
-
-
 def test_frame_forwards_chord_hand(client):
     """A chosen chord hand is passed on to the ML client."""
     session_id = create_active_session(client)
