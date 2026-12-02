@@ -57,6 +57,8 @@ const bass = $("bass");
 const frameCanvas = document.createElement("canvas");
 
 let piano = null;
+let melody = null;
+let soundingNote = null;
 let stream = null;
 let sessionId = null;
 let playing = false;
@@ -159,6 +161,21 @@ async function start() {
     setStatus("Loading…");
     await Tone.start();
     if (!piano) piano = await Piano.create();
+
+    if (!melody) {
+      melody = new Tone.Synth({
+        oscillator: { type: "triangle" },
+        envelope: {
+          attack: 0.02,
+          decay: 0.2,
+          sustain: 0.5,
+          release: 0.2,
+        },
+      }).toDestination();
+
+  melody.volume.value = -12;
+}
+
     applySound();
 
     stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
@@ -176,7 +193,7 @@ async function start() {
     soundingDegree = null;
     sessionStartedAt = performance.now();
     setPlaying(true);
-    setStatus(`Playing in ${prettyName(keySelect.value)} ${scaleSelect.value}. Hold up your left hand.`);
+    setStatus(`Playing in ${prettyName(keySelect.value)} ${scaleSelect.value}. Left hand: chords. Right hand: pinch to play.`);
     requestAnimationFrame(() => tick(startedSessionId));
   } catch (err) {
     closeCamera();
@@ -189,6 +206,14 @@ async function start() {
   startButton.disabled = false;
 }
 
+function stopMelody() {
+  if (melody && soundingNote !== null) {
+    melody.triggerRelease(Tone.now());
+  }
+
+  soundingNote = null;
+}
+
 async function stop(errorMessage) {
   const stoppingSessionId = sessionId;
   if (!stoppingSessionId || stopPendingFor === stoppingSessionId) return;
@@ -196,6 +221,7 @@ async function stop(errorMessage) {
   stopPendingFor = stoppingSessionId;
   playing = false;
   piano.stop();
+  stopMelody();
   soundingDegree = null;
   closeCamera();
   clearOverlay();
@@ -271,6 +297,7 @@ window.addEventListener("pagehide", () => {
 
   playing = false;
   if (piano) piano.stop();
+  stopMelody();
   soundingDegree = null;
   closeCamera();
   setPlaying(false);
@@ -330,13 +357,30 @@ async function tick(frameSessionId) {
 
 function updateSound(result) {
   const { degree, notes } = result.left;
-  if (degree === soundingDegree) return;
-  if (degree === null) {
-    piano.stop();
-  } else {
-    piano.playChord(notes);
+
+  if (degree !== soundingDegree) {
+    if (degree === null) {
+      piano.stop();
+    } else {
+      piano.playChord(notes);
+    }
+
+    soundingDegree = degree;
   }
-  soundingDegree = degree;
+
+  const note = result.right?.note ?? null;
+
+  if (note !== soundingNote) {
+    if (soundingNote !== null) {
+      melody.triggerRelease(Tone.now());
+    }
+
+    if (note !== null) {
+      melody.triggerAttack(note, Tone.now(), 0.6);
+    }
+
+    soundingNote = note;
+  }
 }
 
 // ---------- drawing
@@ -351,6 +395,43 @@ function clearOverlay() {
   return ctx;
 }
 
+function drawMelodyLanes(ctx, height, shownWidth, offsetX, right) {
+  const laneWidth = shownWidth / 8;
+
+  ctx.save();
+  ctx.font = "bold 16px Arial";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 1;
+
+  for (let lane = 1; lane <= 8; lane++) {
+    const x = offsetX + (lane - 1) * laneWidth;
+    const active = right?.lane === lane;
+    const pinching = active && right?.pinching;
+
+    if (active) {
+      ctx.fillStyle = pinching
+        ? "rgba(80, 180, 255, 0.30)"
+        : "rgba(255, 255, 255, 0.10)";
+
+      ctx.fillRect(x, 0, laneWidth, height);
+    }
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+    ctx.strokeRect(x, 0, laneWidth, height);
+
+    const note = chordFor(
+      keySelect.value,
+      scaleSelect.value,
+      lane
+    ).notes[0];
+
+    ctx.fillStyle = active ? "#80caff" : "#ffffff";
+    ctx.fillText(prettyName(note), x + laneWidth / 2, 85);
+  }
+
+  ctx.restore();
+}
+
 function drawOverlay(result) {
   const ctx = clearOverlay();
   const width = overlay.clientWidth;
@@ -363,6 +444,8 @@ function drawOverlay(result) {
   const shownHeight = video.videoHeight * scale;
   const offsetX = (width - shownWidth) / 2;
   const offsetY = (height - shownHeight) / 2;
+
+  drawMelodyLanes(ctx, height, shownWidth, offsetX, result.right);
 
   for (const hand of result.hands || []) {
     const isLeft = hand.label === "Left";
