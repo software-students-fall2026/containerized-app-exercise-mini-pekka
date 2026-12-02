@@ -106,8 +106,27 @@ def create_app(db=None, clock=monotonic_ms):
             save_event(session_id, left)
             state["saved"] = left["degree"]
 
+        right_hand = next(
+            (h for h in found if h["label"] == "Right"), None
+        )
+
+        right = logic.detect_right_hand(
+            right_hand["points"] if right_hand else None,
+            aspect,
+        )
+
+        right["note"] = (
+            music.note_for(key, scale, right["lane"])
+            if right["pinching"]
+            else None
+        )
+
         return jsonify(
-            hand_found=left_hand is not None, fingers=fingers, left=left, hands=found
+            hand_found=left_hand is not None,
+            fingers=fingers,
+            left=left,
+            right=right,
+            hands=found,
         )
 
     @app.post("/session/stop")
