@@ -62,6 +62,8 @@ let sessionId = null;
 let playing = false;
 let soundingDegree = null;
 let sessionStartedAt = 0;
+let stopPendingFor = null;
+let pagehideStopSentFor = null;
 
 // ---------- setup
 
@@ -127,11 +129,12 @@ function setStatus(text, isError = false) {
 
 // ---------- server
 
-async function postJson(path, body) {
+async function postJson(path, body, keepalive = false) {
   const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    keepalive,
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || `${path} failed (${response.status})`);
@@ -184,6 +187,10 @@ async function start() {
 }
 
 async function stop(errorMessage) {
+  const stoppingSessionId = sessionId;
+  if (!stoppingSessionId || stopPendingFor === stoppingSessionId) return;
+
+  stopPendingFor = stoppingSessionId;
   playing = false;
   piano.stop();
   soundingDegree = null;
@@ -200,11 +207,19 @@ async function stop(errorMessage) {
     setStatus(`Session over: ${seconds} s. Press Start to play again.`);
   }
   try {
-    await postJson("/api/session/stop", { session_id: sessionId });
+    await postJson(
+      "/api/session/stop",
+      { session_id: stoppingSessionId },
+      true
+    );
   } catch (err) {
-    setStatus(`Couldn't save the session: ${err.message}`, true);
+    if (sessionId === stoppingSessionId) {
+      setStatus(`Couldn't save the session: ${err.message}`, true);
+    }
+  } finally {
+    if (sessionId === stoppingSessionId) sessionId = null;
+    if (stopPendingFor === stoppingSessionId) stopPendingFor = null;
   }
-  sessionId = null;
 }
 
 function closeCamera() {
@@ -212,6 +227,52 @@ function closeCamera() {
   stream = null;
   video.srcObject = null;
 }
+
+function stopOnPageHide(activeSessionId) {
+  const body = JSON.stringify({ session_id: activeSessionId });
+  const payload = new Blob([body], { type: "application/json" });
+  let queued = false;
+
+  if (typeof navigator.sendBeacon === "function") {
+    try {
+      queued = navigator.sendBeacon("/api/session/stop", payload);
+    } catch (err) {
+      console.warn("Could not queue the session stop beacon.", err);
+    }
+  }
+
+  if (!queued) {
+    void fetch("/api/session/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: true,
+    }).catch((err) => {
+      console.warn("Could not send the session stop request during page exit.", err);
+    });
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  const leavingSessionId = sessionId;
+  const stopAlreadyPending = stopPendingFor === leavingSessionId;
+
+  playing = false;
+  if (piano) piano.stop();
+  soundingDegree = null;
+  closeCamera();
+  setPlaying(false);
+  clearOverlay();
+  renderChord(null);
+  highlightLegend(null);
+
+  if (!leavingSessionId || pagehideStopSentFor === leavingSessionId) return;
+
+  pagehideStopSentFor = leavingSessionId;
+  sessionId = null;
+  setStatus("Session ended when leaving the page. Press Start to play again.");
+  if (!stopAlreadyPending) stopOnPageHide(leavingSessionId);
+});
 
 // key and scale stay fixed during a session
 function setPlaying(on) {
