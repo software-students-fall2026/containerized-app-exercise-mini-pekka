@@ -65,12 +65,16 @@ def test_history_page_includes_saved_sessions(history_client, history_db):
     assert read_history_payload(response) == [
         {
             "date": "Nov 24, 2026 18:00 UTC",
+            "started_at": "2026-11-24T18:00:00Z",
             "key": "C major",
             "duration": 12,
             "dropouts": 1,
             "events": [{"at": 3, "chord": "C", "notes": [60, 64, 67]}],
         }
     ]
+    assert (
+        b'<time datetime="2026-11-24T18:00:00Z">' b"Nov 24, 2026 18:00 UTC</time>"
+    ) in response.data
 
 
 def test_history_page_handles_an_empty_database(history_client):

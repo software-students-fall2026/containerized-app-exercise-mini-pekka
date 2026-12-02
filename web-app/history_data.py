@@ -1,6 +1,20 @@
 """Prepare saved sessions and chord events for the History page."""
 
+from datetime import timezone
+
 PITCH_CLASSES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def normalize_utc(value):
+    """Treat naive MongoDB datetimes as UTC and convert aware values to UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def utc_isoformat(value):
+    """Serialize a datetime as an unambiguous UTC ISO 8601 value."""
+    return normalize_utc(value).isoformat().replace("+00:00", "Z")
 
 
 def midi_note(pitch):
@@ -40,13 +54,15 @@ def load_history(db):
     history = []
     for session in sessions:
         start, end = session["started_at"], session["ended_at"]
-        duration = (end - start).total_seconds()
+        utc_start, utc_end = normalize_utc(start), normalize_utc(end)
+        duration = (utc_end - utc_start).total_seconds()
         if duration <= 0:
             continue
 
         history.append(
             {
-                "date": f"{start:%b} {start.day}, {start:%Y %H:%M} UTC",
+                "date": f"{utc_start:%b} {utc_start.day}, {utc_start:%Y %H:%M} UTC",
+                "started_at": utc_isoformat(start),
                 "key": f"{session['key']} {session['scale']}",
                 "duration": duration,
                 "dropouts": session.get("dropouts", 0),
