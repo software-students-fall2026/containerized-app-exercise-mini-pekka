@@ -44,7 +44,7 @@ The following table shows the mapping in C major. Other keys and scales use the 
 
 ## How to play
 
-1. Open <http://localhost:5000> and allow webcam access.
+1. Open <http://localhost:8000> and allow webcam access.
 2. Open **Settings** and choose a key and major or minor scale.
 3. Press **Start** to begin a session.
 4. Hold one of the supported left-hand poses until the chord appears and plays.
@@ -67,7 +67,7 @@ Right-hand pinch detection, musical lanes, melody-note generation, and right-han
 
 Docker Compose starts these services:
 
-- **`web-app`** — Flask pages and API, including session management, frame forwarding, and the history dashboard. It is the only service published to the host, on port `5000`.
+- **`web-app`** — Flask pages and API, including session management, frame forwarding, and the history dashboard. It is the only service published to the host, on port `8000`.
 - **`ml-client`** — Internal Flask API on port `5001`. It runs MediaPipe/OpenCV analysis and records musical events.
 - **`mongodb`** — The official MongoDB image, storing the `sessions` and `events` collections in the `mongo-data` persistent volume.
 
@@ -117,9 +117,9 @@ The ML client depends on MediaPipe and OpenCV, so native installation can vary b
    ```
 
    The first build downloads the MediaPipe model and may take longer than subsequent starts.
-5. Open <http://localhost:5000> and allow the browser to use the webcam. Use `localhost` rather than a machine IP address: browsers generally restrict webcam access to secure contexts such as `localhost` or HTTPS.
+5. Open <http://localhost:8000> and allow the browser to use the webcam. Use `localhost` rather than a machine IP address: browsers generally restrict webcam access to secure contexts such as `localhost` or HTTPS.
 
-If port `5000` is already in use on macOS, AirPlay Receiver may be occupying it. Check **System Settings > General > AirDrop & Handoff** and, if appropriate, turn off AirPlay Receiver before retrying.
+The web app uses host port `8000` to avoid conflicts with macOS AirPlay Receiver, which may occupy port `5000`.
 
 ### Stop, restart, and view logs
 
@@ -170,7 +170,7 @@ root while Docker Compose is running:
 docker compose exec ml-client python seed.py
 ```
 
-Open [History](http://localhost:5000/history) to see the demo sessions. Running
+Open [History](http://localhost:8000/history) to see the demo sessions. Running
 the seed command again keeps one copy of each demo session. To remove the demo
 data and keep recorded sessions, run:
 
