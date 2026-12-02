@@ -30,7 +30,7 @@
     </header>
 
     <section class="legend">
-      <h2>Left hand / chords</h2>
+       <h2 id="legend-title">Left hand / chords</h2>
       <table>
         <thead>
           <tr><th>Deg</th><th>Pose</th><th>Chord</th></tr>
@@ -55,7 +55,13 @@
             <option value="minor">Minor</option>
           </select>
         </label>
-                <p id="music-hint" class="hint" hidden>Stop playing to change key or scale</p>
+        <label><span>Chord hand</span>
+          <select id="chord-hand">
+            <option value="Left">Left</option>
+            <option value="Right">Right</option>
+          </select>
+        </label>
+        <p id="music-hint" class="hint" hidden>Stop playing to change these settings</p>
       </fieldset>
 
       <fieldset>

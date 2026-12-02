@@ -61,7 +61,7 @@ In C major, they represent C, D, E, F, G, A, B, and the higher C.
 ## How to play
 
 1. Open <http://localhost:8000> and allow webcam access.
-2. Open **Settings** and choose a key and major or minor scale.
+2. Open **Settings** and choose a key, a major or minor scale, and which hand plays chords (left by default).
 3. Press **Start** to begin a session.
 4. Hold one of the supported left-hand poses until the chord appears and plays.
 5. Move your right hand across the musical lanes and pinch to play melody notes.

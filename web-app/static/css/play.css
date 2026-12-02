@@ -157,7 +157,9 @@ tr.active td {
 .glyph rect.up {
   fill: currentColor;
 }
-
+.legend.mirrored .glyph {
+  transform: scaleX(-1);
+}
 /* current chord, top center */
 .hud {
   position: fixed;

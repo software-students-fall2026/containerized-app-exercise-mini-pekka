@@ -14,6 +14,7 @@ from history_data import load_history
 
 SUPPORTED_KEYS = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 SUPPORTED_SCALES = ("major", "minor")
+SUPPORTED_CHORD_HANDS = ("Left", "Right")
 ML_CLIENT_TIMEOUT = 10
 SESSION_LOCK_COUNT = 64
 
@@ -45,7 +46,13 @@ def validate_frame_request(data):
     image = data.get("image")
     if not isinstance(image, str) or not image:
         return None, json_error("A nonempty image is required.", 400)
-    return {"session_id": session_id, "image": image}, None
+
+    frame = {"session_id": session_id, "image": image}
+    if "chord_hand" in data:
+        if data["chord_hand"] not in SUPPORTED_CHORD_HANDS:
+            return None, json_error("Unsupported chord hand.", 400)
+        frame["chord_hand"] = data["chord_hand"]
+    return frame, None
 
 
 def find_session(db, session_id, logger):

@@ -963,3 +963,35 @@ def test_stop_session_normalizes_naive_utc_completion_timestamp(client, db):
     assert ended_at == naive_ended_at.replace(tzinfo=timezone.utc)
     assert stored_session["ended_at"].tzinfo is None
     post.assert_not_called()
+
+
+def test_frame_forwards_chord_hand(client):
+    """A chosen chord hand is passed on to the ML client."""
+    session_id = create_active_session(client)
+    upstream_response = Mock(status_code=200, ok=True)
+    upstream_response.json.return_value = {"left": {"degree": None}}
+
+    with patch("app.requests.post", return_value=upstream_response) as post:
+        response = client.post(
+            "/api/frame",
+            json={"session_id": session_id, "image": "frame", "chord_hand": "Right"},
+        )
+
+    assert response.status_code == 200
+    assert post.call_args.kwargs["json"]["chord_hand"] == "Right"
+
+
+@pytest.mark.parametrize("chord_hand", ["Middle", "", 1, None])
+def test_frame_rejects_unknown_chord_hand(client, chord_hand):
+    """Only Left or Right can be sent as the chord hand."""
+    session_id = create_active_session(client)
+
+    with patch("app.requests.post") as post:
+        response = client.post(
+            "/api/frame",
+            json={"session_id": session_id, "image": "frame", "chord_hand": chord_hand},
+        )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Unsupported chord hand."
+    post.assert_not_called()
