@@ -217,6 +217,7 @@ function closeCamera() {
 function setPlaying(on) {
   keySelect.disabled = on;
   scaleSelect.disabled = on;
+  $("music-hint").hidden = !on;
   startButton.textContent = on ? "Stop" : "Start";
   startButton.classList.toggle("playing", on);
 }
