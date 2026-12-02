@@ -92,6 +92,7 @@
   }
 
   .session span { display: block; margin-top: 3px; color: var(--muted); }
+  .session time { color: inherit; }
   .session[aria-pressed="true"] {
     background: #151515;
     box-shadow: inset 2px 0 #fff;
@@ -139,6 +140,21 @@
       <p role="alert">Couldn’t load saved sessions. Refresh to try again.</p>
     {% endif %}
 
+    {% if not history_error %}
+      <noscript>
+        <section class="panel">
+          <h2>Saved sessions (UTC)</h2>
+          <ul>
+            {% for session in sessions %}
+              <li><time datetime="{{ session.started_at }}">{{ session.date }}</time> · {{ session.key }}</li>
+            {% else %}
+              <li>No completed sessions yet.</li>
+            {% endfor %}
+          </ul>
+        </section>
+      </noscript>
+    {% endif %}
+
     <section id="empty" class="panel" hidden>
       <h2>No sessions yet</h2>
       <p class="muted">Start a session to see your playing history here.</p>
@@ -159,7 +175,7 @@
         </section>
 
         <section class="panel" aria-labelledby="session-title">
-          <h2 id="session-title"></h2>
+          <h2><time id="session-title"></time></h2>
           <p id="session-meta" class="muted"></p>
           <div class="controls">
             <button id="playback" class="primary" type="button">Play replay</button>
@@ -204,6 +220,30 @@
     function formatTime(seconds) {
       const whole = Math.floor(seconds);
       return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+    }
+
+    function showSessionTime(element, session) {
+      element.textContent = session.date || "Unknown date";
+      element.removeAttribute("datetime");
+      if (!session.started_at) return;
+
+      const date = new Date(session.started_at);
+      if (Number.isNaN(date.getTime())) return;
+
+      try {
+        element.dateTime = session.started_at;
+        element.textContent = new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+          timeZoneName: "short",
+        }).format(date);
+      } catch {
+        element.removeAttribute("datetime");
+      }
     }
 
     function stopSound() {
@@ -289,7 +329,7 @@
       pause();
       selected = session;
       progress.max = session.duration;
-      byId("session-title").textContent = session.date;
+      showSessionTime(byId("session-title"), session);
       byId("session-meta").textContent =
         `${session.key} · ${formatTime(session.duration)} · ${session.dropouts} tracking dropouts`;
 
@@ -332,11 +372,13 @@
       for (const session of sessions) {
         const row = document.createElement("li");
         const button = document.createElement("button");
+        const time = document.createElement("time");
         const meta = document.createElement("span");
         button.type = "button";
         button.className = "session";
+        showSessionTime(time, session);
         meta.textContent = `${session.key} · ${formatTime(session.duration)}`;
-        button.append(session.date, meta);
+        button.append(time, meta);
         button.addEventListener("click", () => showSession(session, button));
         row.append(button);
         byId("sessions").append(row);
