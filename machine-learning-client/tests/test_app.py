@@ -216,7 +216,6 @@ def test_monotonic_ms_moves_forward():
     assert app_module.monotonic_ms() >= first
 
 
-
 def test_right_chord_hand(client, clock, show):
     """With chord_hand Right, the right hand plays chords."""
     show(EM, label="Right")
