@@ -62,8 +62,10 @@ let sessionId = null;
 let playing = false;
 let soundingDegree = null;
 let sessionStartedAt = 0;
+let frameRequest = null;
 let stopPendingFor = null;
 let pagehideStopSentFor = null;
+let stopRequestSentFor = null;
 
 // ---------- setup
 
@@ -168,13 +170,14 @@ async function start() {
       scale: scaleSelect.value,
     });
     sessionId = data.session_id;
+    const startedSessionId = sessionId;
 
     playing = true;
     soundingDegree = null;
     sessionStartedAt = performance.now();
     setPlaying(true);
     setStatus(`Playing in ${prettyName(keySelect.value)} ${scaleSelect.value}. Hold up your left hand.`);
-    requestAnimationFrame(tick);
+    requestAnimationFrame(() => tick(startedSessionId));
   } catch (err) {
     closeCamera();
     if (err.name === "NotAllowedError") {
@@ -206,12 +209,21 @@ async function stop(errorMessage) {
   } else {
     setStatus(`Session over: ${seconds} s. Press Start to play again.`);
   }
+
+  const inFlightFrame = frameRequest;
+  if (inFlightFrame) {
+    try {
+      await inFlightFrame;
+    } catch {
+      // A failed frame must not prevent session termination.
+    }
+  }
+
   try {
-    await postJson(
-      "/api/session/stop",
-      { session_id: stoppingSessionId },
-      true
-    );
+    if (pagehideStopSentFor !== stoppingSessionId) {
+      stopRequestSentFor = stoppingSessionId;
+      await postJson("/api/session/stop", { session_id: stoppingSessionId }, true);
+    }
   } catch (err) {
     if (sessionId === stoppingSessionId) {
       setStatus(`Couldn't save the session: ${err.message}`, true);
@@ -255,7 +267,7 @@ function stopOnPageHide(activeSessionId) {
 
 window.addEventListener("pagehide", () => {
   const leavingSessionId = sessionId;
-  const stopAlreadyPending = stopPendingFor === leavingSessionId;
+  const stopRequestAlreadySent = stopRequestSentFor === leavingSessionId;
 
   playing = false;
   if (piano) piano.stop();
@@ -271,7 +283,10 @@ window.addEventListener("pagehide", () => {
   pagehideStopSentFor = leavingSessionId;
   sessionId = null;
   setStatus("Session ended when leaving the page. Press Start to play again.");
-  if (!stopAlreadyPending) stopOnPageHide(leavingSessionId);
+  if (!stopRequestAlreadySent) {
+    stopRequestSentFor = leavingSessionId;
+    stopOnPageHide(leavingSessionId);
+  }
 });
 
 // key and scale stay fixed during a session
@@ -285,20 +300,32 @@ function setPlaying(on) {
 
 // ---------- main loop
 
-async function tick() {
-  if (!playing) return;
+async function tick(frameSessionId) {
+  if (!playing || sessionId !== frameSessionId) return;
+  let request;
   try {
-    const result = await postJson("/api/frame", { session_id: sessionId, image: grabFrame() });
-    if (!playing) return; // Stop was pressed while this frame was in flight
+    request = postJson("/api/frame", {
+      session_id: frameSessionId,
+      image: grabFrame(),
+    });
+    frameRequest = request;
+    const result = await request;
+    if (!playing || sessionId !== frameSessionId) return;
     updateSound(result);
     drawOverlay(result);
     renderChord(result);
     highlightLegend(result.left.degree);
   } catch (err) {
-    if (playing) stop(`Hand tracking stopped: ${err.message}`);
+    if (playing && sessionId === frameSessionId) {
+      void stop(`Hand tracking stopped: ${err.message}`);
+    }
     return;
+  } finally {
+    if (frameRequest === request) frameRequest = null;
   }
-  requestAnimationFrame(tick);
+  if (playing && sessionId === frameSessionId) {
+    requestAnimationFrame(() => tick(frameSessionId));
+  }
 }
 
 function updateSound(result) {

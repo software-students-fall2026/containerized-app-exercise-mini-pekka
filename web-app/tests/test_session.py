@@ -1,6 +1,9 @@
 """Tests for the web app's session endpoints."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Condition, Event, Lock
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import mongomock
@@ -158,6 +161,92 @@ def create_active_session(client, key="Bb", scale="minor"):
     return response.get_json()["session_id"]
 
 
+class InstrumentedLock:
+    """Lock wrapper that lets tests await a specific acquisition attempt."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.condition = Condition()
+        self.attempts = 0
+        self.acquisitions = 0
+
+    def __enter__(self):
+        with self.condition:
+            self.attempts += 1
+            self.condition.notify_all()
+        self.lock.acquire()
+        with self.condition:
+            self.acquisitions += 1
+            self.condition.notify_all()
+        return self
+
+    def __exit__(self, _exc_type, _exc_value, _traceback):
+        self.lock.release()
+
+    def wait_for_attempts(self, attempts, timeout):
+        """Wait until the specified number of lock attempts occurs."""
+        with self.condition:
+            return self.condition.wait_for(
+                lambda: self.attempts >= attempts,
+                timeout=timeout,
+            )
+
+
+def build_frame_stop_scenario(db):
+    """Prepare a session, instrumented lock, and coordinated ML responses."""
+    locks = []
+
+    def create_lock():
+        """Create and record an instrumented session lock."""
+        lock = InstrumentedLock()
+        locks.append(lock)
+        return lock
+
+    with patch.object(app_module, "threading", SimpleNamespace(Lock=create_lock)):
+        application = create_app(
+            {
+                "TESTING": True,
+                "HISTORY_DB": db,
+                "ML_CLIENT_URL": "http://ml-client.test:5001",
+            }
+        )
+
+    client = application.test_client()
+    session_id = create_active_session(client)
+    state = SimpleNamespace(
+        app=application,
+        session_id=session_id,
+        session_lock=locks[int(session_id, 16) % app_module.SESSION_LOCK_COUNT],
+        frame_entered_ml=Event(),
+        release_frame=Event(),
+        stop_reached_ml=Event(),
+        upstream_calls=[],
+        frame_response=Mock(status_code=200, ok=True),
+        stop_response=Mock(status_code=200, ok=True),
+    )
+    state.frame_response.json.return_value = {"left": {"degree": 3}}
+    state.stop_response.json.return_value = {"dropouts": 3}
+
+    def mocked_post(url, **_kwargs):
+        state.upstream_calls.append(url)
+        if url.endswith("/analyze"):
+            state.frame_entered_ml.set()
+            if not state.release_frame.wait(timeout=5):
+                raise requests.Timeout("test did not release frame")
+            return state.frame_response
+        state.stop_reached_ml.set()
+        return state.stop_response
+
+    state.mocked_post = mocked_post
+    return state
+
+
+def post_with_test_client(application, path, payload):
+    """Post one request with a thread-local Flask client."""
+    with application.test_client() as client:
+        return client.post(path, json=payload)
+
+
 def test_frame_forwards_session_and_returns_complete_ml_response(client, db):
     """Forward frame data with stored settings and preserve all ML response fields."""
     session_id = create_active_session(client)
@@ -282,6 +371,59 @@ def test_frame_rejects_completed_session(client, db):
     assert response.status_code == 409
     assert response.get_json() == {"error": "Session has already ended."}
     post.assert_not_called()
+
+
+def test_stop_waits_for_in_flight_frame_and_rejects_late_frames(db):
+    """Same-session stop follows an active frame and blocks later ML forwarding."""
+    scenario = build_frame_stop_scenario(db)
+    session_id = scenario.session_id
+
+    with patch("app.requests.post", side_effect=scenario.mocked_post):
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            frame_future = executor.submit(
+                post_with_test_client,
+                scenario.app,
+                "/api/frame",
+                {"session_id": session_id, "image": "frame"},
+            )
+            try:
+                assert scenario.frame_entered_ml.wait(timeout=5)
+                stop_future = executor.submit(
+                    post_with_test_client,
+                    scenario.app,
+                    "/api/session/stop",
+                    {"session_id": session_id},
+                )
+                assert scenario.session_lock.wait_for_attempts(2, timeout=5)
+                assert scenario.session_lock.acquisitions == 1
+                assert not scenario.stop_reached_ml.is_set()
+            finally:
+                scenario.release_frame.set()
+
+            frame_result = frame_future.result(timeout=5)
+            stop_result = stop_future.result(timeout=5)
+
+        assert frame_result.status_code == 200
+        assert stop_result.status_code == 200
+        assert stop_result.get_json()["dropouts"] == 3
+        assert scenario.stop_reached_ml.is_set()
+        assert scenario.upstream_calls == [
+            "http://ml-client.test:5001/analyze",
+            "http://ml-client.test:5001/session/stop",
+        ]
+
+        late_frame = post_with_test_client(
+            scenario.app,
+            "/api/frame",
+            {"session_id": session_id, "image": "late-frame"},
+        )
+
+    assert late_frame.status_code == 409
+    assert late_frame.get_json() == {"error": "Session has already ended."}
+    assert len(scenario.upstream_calls) == 2
+    persisted = db.sessions.find_one({"_id": ObjectId(session_id)})
+    assert persisted["ended_at"] is not None
+    assert persisted["dropouts"] == 3
 
 
 def test_frame_handles_session_lookup_failure(client, db):
