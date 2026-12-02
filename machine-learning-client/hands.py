@@ -20,7 +20,7 @@ MODEL_PATH = os.environ.get(
 # MediaPipe labels hands as if the image were a mirrored selfie. The browser
 # sends unmirrored frames, so swap the labels to get the player's own hands.
 # Check on a real hand: hold up only your left hand, it should say "Left".
-SWAP_HANDEDNESS = True
+SWAP_HANDEDNESS = False
 SWAPPED = {"Left": "Right", "Right": "Left"}
 
 
