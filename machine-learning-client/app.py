@@ -2,7 +2,7 @@
 works out the chord, and saves an event to MongoDB whenever it changes.
 
 Routes:
-- POST /analyze       {session_id, image (base64 JPEG), key, scale}
+- POST /analyze       {session_id, image (base64 JPEG), key, scale, chord_hand}
 - POST /session/stop  {session_id} -> {dropouts}
 - GET  /health
 """
@@ -20,6 +20,7 @@ import logic
 import music
 
 STOP = {"degree": None, "chord": None, "notes": []}
+CHORD_HANDS = ("Left", "Right")
 
 
 def get_db():
@@ -34,23 +35,30 @@ def monotonic_ms():
 
 
 def read_frame(data):
-    """Check an /analyze request body. Returns (session_id, jpeg, key, scale).
+    """Check an /analyze request body.
 
+    Returns (session_id, jpeg, key, scale, chord_hand). chord_hand is the hand
+    that plays chords, "Left" (the default) or "Right".
     Raises ValueError with a message for the response if something is wrong.
     """
     session_id = data.get("session_id")
     image = data.get("image")
     key = data.get("key", "C")
     scale = data.get("scale", "major")
+    chord_hand = data.get("chord_hand", "Left")
     if not session_id or not image:
         raise ValueError("session_id and image are required")
     if key not in music.KEYS or scale not in music.SCALE_STEPS:
         raise ValueError("unknown key or scale")
-    return session_id, base64.b64decode(image, validate=True), key, scale
+    if chord_hand not in CHORD_HANDS:
+        raise ValueError("chord_hand must be Left or Right")
+    jpeg = base64.b64decode(image, validate=True)
+    return session_id, jpeg, key, scale, chord_hand
 
 
 def left_hand_result(tracker, key, scale):
-    """The "left" part of the response, for whatever the tracker says is playing."""
+    """The "left" part of the response (the chord hand), for whatever the
+    tracker says is playing."""
     if tracker.degree is None:
         return {**STOP, "stable": tracker.stable}
     chord = music.chord_for(key, scale, tracker.degree)
@@ -60,6 +68,11 @@ def left_hand_result(tracker, key, scale):
         "notes": chord["notes"],
         "stable": tracker.stable,
     }
+
+
+def find_hand(found, label):
+    """The first hand with this label, or None."""
+    return next((h for h in found if h["label"] == label), None)
 
 
 def create_app(db=None, clock=monotonic_ms):
@@ -74,6 +87,8 @@ def create_app(db=None, clock=monotonic_ms):
             {
                 "session_id": session_id,
                 "t": datetime.now(timezone.utc),
+                # "left" means the chord hand, whichever hand the player picked;
+                # the History page reads chord events by this value
                 "hand": "left",
                 "type": "stop" if left["degree"] is None else "chord",
                 "degree": left["degree"],
@@ -86,15 +101,18 @@ def create_app(db=None, clock=monotonic_ms):
     def analyze():
         """Run hand tracking on one frame and return what should be playing."""
         try:
-            session_id, jpeg, key, scale = read_frame(
+            session_id, jpeg, key, scale, chord_hand = read_frame(
                 request.get_json(silent=True) or {}
             )
             found, aspect = hands.find_hands(jpeg)
         except ValueError as err:
             return jsonify(error=str(err)), 400
 
-        left_hand = next((h for h in found if h["label"] == "Left"), None)
-        fingers = logic.fingers_up(left_hand["points"], aspect) if left_hand else None
+        melody_hand = "Right" if chord_hand == "Left" else "Left"
+        chord_points = find_hand(found, chord_hand)
+        fingers = (
+            logic.fingers_up(chord_points["points"], aspect) if chord_points else None
+        )
 
         if session_id not in sessions:
             sessions[session_id] = {"tracker": logic.PoseTracker(), "saved": None}
@@ -106,19 +124,17 @@ def create_app(db=None, clock=monotonic_ms):
             save_event(session_id, left)
             state["saved"] = left["degree"]
 
-        right_hand = next((h for h in found if h["label"] == "Right"), None)
-
+        melody_points = find_hand(found, melody_hand)
         right = logic.detect_right_hand(
-            right_hand["points"] if right_hand else None,
+            melody_points["points"] if melody_points else None,
             aspect,
         )
-
         right["note"] = (
             music.note_for(key, scale, right["lane"]) if right["pinching"] else None
         )
 
         return jsonify(
-            hand_found=left_hand is not None,
+            hand_found=chord_points is not None,
             fingers=fingers,
             left=left,
             right=right,

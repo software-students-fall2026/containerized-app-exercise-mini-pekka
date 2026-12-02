@@ -60,10 +60,16 @@ def test_not_json(client):
 
 
 @pytest.mark.parametrize(
-    "overrides", [{"key": "H"}, {"scale": "lydian"}, {"image": "not base64!"}]
+    "overrides",
+    [
+        {"key": "H"},
+        {"scale": "lydian"},
+        {"image": "not base64!"},
+        {"chord_hand": "Middle"},
+    ],
 )
 def test_bad_input(client, overrides):
-    """Unknown keys, unknown scales and broken base64 get a 400."""
+    """Unknown keys, scales or chord hands, and broken base64, get a 400."""
     assert post_frame(client, **overrides).status_code == 400
 
 
@@ -208,3 +214,21 @@ def test_monotonic_ms_moves_forward():
     """The real clock never goes backwards."""
     first = app_module.monotonic_ms()
     assert app_module.monotonic_ms() >= first
+
+
+
+def test_right_chord_hand(client, clock, show):
+    """With chord_hand Right, the right hand plays chords."""
+    show(EM, label="Right")
+    post_frame(client, chord_hand="Right")
+    clock.advance(150)
+    data = post_frame(client, chord_hand="Right").get_json()
+    assert data["hand_found"] is True
+    assert data["left"]["chord"] == "Em"
+
+
+def test_left_hand_ignored_when_chords_are_right(client, show):
+    """With chord_hand Right, the left hand doesn't play chords."""
+    show(EM, label="Left")
+    data = post_frame(client, chord_hand="Right").get_json()
+    assert data["hand_found"] is False

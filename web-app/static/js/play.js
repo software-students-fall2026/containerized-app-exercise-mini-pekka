@@ -49,6 +49,7 @@ const hud = $("hud");
 const legend = $("legend");
 const keySelect = $("key");
 const scaleSelect = $("scale");
+const chordHandSelect = $("chord-hand");
 const instrumentSelect = $("instrument");
 const volume = $("volume");
 const reverb = $("reverb");
@@ -82,6 +83,7 @@ $("settings-toggle").addEventListener("click", () => {
 });
 keySelect.addEventListener("change", renderLegend);
 scaleSelect.addEventListener("change", renderLegend);
+chordHandSelect.addEventListener("change", renderLegend);
 
 instrumentSelect.addEventListener("change", () => {
   if (!piano) return;
@@ -122,6 +124,11 @@ function applySound() {
   piano.setReverb(Number(reverb.value));
   piano.setRelease(Number(release.value));
   piano.setBass(bass.checked);
+}
+
+// "left" or "right": the hand picked in Settings to play chords
+function chordHandName() {
+  return chordHandSelect.value.toLowerCase();
 }
 
 function setStatus(text, isError = false) {
@@ -176,7 +183,7 @@ async function start() {
     soundingDegree = null;
     sessionStartedAt = performance.now();
     setPlaying(true);
-    setStatus(`Playing in ${prettyName(keySelect.value)} ${scaleSelect.value}. Hold up your left hand.`);
+    setStatus(`Playing in ${prettyName(keySelect.value)} ${scaleSelect.value}. Hold up your ${chordHandName()} hand.`);
     requestAnimationFrame(() => tick(startedSessionId));
   } catch (err) {
     closeCamera();
@@ -289,10 +296,11 @@ window.addEventListener("pagehide", () => {
   }
 });
 
-// key and scale stay fixed during a session
+// key, scale and chord hand stay fixed during a session
 function setPlaying(on) {
   keySelect.disabled = on;
   scaleSelect.disabled = on;
+  chordHandSelect.disabled = on;
   $("music-hint").hidden = !on;
   startButton.textContent = on ? "Stop" : "Start";
   startButton.classList.toggle("playing", on);
@@ -307,6 +315,7 @@ async function tick(frameSessionId) {
     request = postJson("/api/frame", {
       session_id: frameSessionId,
       image: grabFrame(),
+      chord_hand: chordHandSelect.value,
     });
     frameRequest = request;
     const result = await request;
@@ -365,7 +374,7 @@ function drawOverlay(result) {
   const offsetY = (height - shownHeight) / 2;
 
   for (const hand of result.hands || []) {
-    const isLeft = hand.label === "Left";
+    const isLeft = hand.label === chordHandSelect.value; // the chord hand
     const color = isLeft ? "#fff" : "rgba(255, 255, 255, 0.35)";
     const points = hand.points.map(([x, y]) => [
       offsetX + (1 - x) * shownWidth,
@@ -399,7 +408,7 @@ function drawOverlay(result) {
     ctx.font = '10px "Helvetica Neue", Helvetica, Arial, sans-serif';
     ctx.letterSpacing = "2px";
     ctx.textAlign = "center";
-    const label = isLeft ? "LEFT / CHORDS" : hand.label.toUpperCase();
+    const label = isLeft ? `${hand.label.toUpperCase()} / CHORDS` : hand.label.toUpperCase();
     ctx.fillText(label, points[0][0], Math.min(points[0][1] + 24, height - 8));
   }
 }
@@ -408,7 +417,7 @@ function renderChord(result) {
   if (!result || result.left.degree === null) {
     let state = "Idle";
     if (result && !result.hand_found) {
-      state = (result.hands || []).length > 0 ? "Use your left hand" : "No hands";
+      state = (result.hands || []).length > 0 ? `Use your ${chordHandName()} hand` : "No hands";
     } else if (result) {
       state = result.left.stable ? "Fist (silent)" : "Waiting for a pose";
     }
@@ -449,6 +458,10 @@ function handGlyph(fingers) {
 }
 
 function renderLegend() {
+  $("legend-title").textContent = `${chordHandSelect.value} hand / chords`;
+  // the pose drawings are a left hand; flip them for the right hand
+  legend.closest(".legend").classList.toggle("mirrored", chordHandSelect.value === "Right");
+
   const rows = POSES.map(({ degree, fingers }) => {
     const chord = chordFor(keySelect.value, scaleSelect.value, degree);
     return { degree, label: `0${degree}`, fingers, name: prettyName(chord.name), numeral: chord.numeral };
