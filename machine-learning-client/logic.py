@@ -114,6 +114,7 @@ class PoseTracker:
             self.degree = None if pose == "fist" else pose
         self.stable = pose == ("fist" if self.degree is None else self.degree)
 
+
 PINCH_RATIO = 0.35
 INDEX_TIP = 8
 MIDDLE_BASE = 9
@@ -130,19 +131,11 @@ def detect_right_hand(points, aspect):
             "lane": None,
         }
 
-    palm_size = distance(
-        points[WRIST], points[MIDDLE_BASE], aspect
-    )
-    pinch_distance = distance(
-        points[THUMB_TIP], points[INDEX_TIP], aspect
-    )
+    palm_size = distance(points[WRIST], points[MIDDLE_BASE], aspect)
+    pinch_distance = distance(points[THUMB_TIP], points[INDEX_TIP], aspect)
 
     fist = fingers_up(points, aspect) == FIST
-    pinching = (
-        palm_size > 0
-        and pinch_distance < PINCH_RATIO * palm_size
-        and not fist
-    )
+    pinching = palm_size > 0 and pinch_distance < PINCH_RATIO * palm_size and not fist
 
     # Mirror the horizontal position to match a selfie preview.
     x = 1 - points[INDEX_TIP][0]

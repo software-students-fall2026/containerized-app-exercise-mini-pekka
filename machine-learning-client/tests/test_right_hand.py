@@ -13,15 +13,11 @@ def make_hand(x=0.5, pinching=False):
     points[0] = (x, 0.8)
     points[9] = (x, 0.5)
 
-    for tip, joint in zip(
-        (8, 12, 16, 20), (6, 10, 14, 18)
-    ):
+    for tip, joint in zip((8, 12, 16, 20), (6, 10, 14, 18)):
         points[tip] = (x, 0.2)
         points[joint] = (x, 0.4)
 
-    points[4] = (
-        (x, 0.21) if pinching else (x, 0.6)
-    )
+    points[4] = (x, 0.21) if pinching else (x, 0.6)
 
     return points
 
@@ -74,14 +70,17 @@ def test_lane_mapping(x, expected):
 
 def test_major_scale_notes():
     """C major should return the eight expected notes."""
-    notes = [
-        note_for("C", "major", degree)
-        for degree in range(1, 9)
-    ]
+    notes = [note_for("C", "major", degree) for degree in range(1, 9)]
 
     assert notes == [
-        "C4", "D4", "E4", "F4",
-        "G4", "A4", "B4", "C5",
+        "C4",
+        "D4",
+        "E4",
+        "F4",
+        "G4",
+        "A4",
+        "B4",
+        "C5",
     ]
 
 
