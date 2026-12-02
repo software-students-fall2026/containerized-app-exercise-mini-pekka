@@ -1,6 +1,7 @@
 """Flask web app for Gesture Piano."""
 
 import os
+import threading
 from datetime import datetime, timezone
 
 import requests
@@ -14,6 +15,7 @@ from history_data import load_history
 SUPPORTED_KEYS = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 SUPPORTED_SCALES = ("major", "minor")
 ML_CLIENT_TIMEOUT = 10
+SESSION_LOCK_COUNT = 64
 
 
 def json_error(message, status):
@@ -195,6 +197,11 @@ def create_app(config=None):
             serverSelectionTimeoutMS=3000,
         )
         db = client[os.environ.get("MONGO_DBNAME", "gesture_piano")]
+    # Fixed stripes bound lock state while serializing requests for each session.
+    session_locks = tuple(threading.Lock() for _ in range(SESSION_LOCK_COUNT))
+
+    def session_lock_for(session_id):
+        return session_locks[int(session_id, 16) % SESSION_LOCK_COUNT]
 
     @app.route("/")
     def play():
@@ -239,33 +246,40 @@ def create_app(config=None):
         if error:
             return error
 
-        session, error = find_session(db, frame_data["session_id"], app.logger)
-        if error:
-            return error
-        if session.get("ended_at") is not None:
-            return json_error("Session has already ended.", 409)
+        with session_lock_for(frame_data["session_id"]):
+            session, error = find_session(db, frame_data["session_id"], app.logger)
+            if error:
+                return error
+            if session.get("ended_at") is not None:
+                return json_error("Session has already ended.", 409)
 
-        payload = {
-            **frame_data,
-            "key": session.get("key"),
-            "scale": session.get("scale"),
-        }
-        result, error = post_ml_request(
-            app.config["ML_CLIENT_URL"], "/analyze", payload, "frame", app.logger
-        )
-        if error:
-            return error
-        return jsonify(result)
+            payload = {
+                **frame_data,
+                "key": session.get("key"),
+                "scale": session.get("scale"),
+            }
+            result, error = post_ml_request(
+                app.config["ML_CLIENT_URL"], "/analyze", payload, "frame", app.logger
+            )
+            if error:
+                return error
+            return jsonify(result)
 
     @app.post("/api/session/stop")
     def stop_session():
         """Stop ML tracking and persist session completion."""
-        return handle_session_stop(
-            db,
-            request.get_json(silent=True),
-            app.config["ML_CLIENT_URL"],
-            app.logger,
-        )
+        data = request.get_json(silent=True)
+        session_id, error = read_session_id(data)
+        if error:
+            return error
+
+        with session_lock_for(session_id):
+            return handle_session_stop(
+                db,
+                data,
+                app.config["ML_CLIENT_URL"],
+                app.logger,
+            )
 
     @app.route("/history")
     def history():
