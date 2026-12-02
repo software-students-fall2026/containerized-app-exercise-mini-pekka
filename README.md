@@ -3,7 +3,7 @@
 [![ML client CI](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/ml-client.yml/badge.svg)](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/ml-client.yml)
 [![Web app CI](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/web-app.yml/badge.svg)](https://github.com/software-students-fall2026/containerized-app-exercise-mini-pekka/actions/workflows/web-app.yml)
 
-Gesture Piano is a browser-based musical instrument that turns left-hand poses seen by a webcam into chords. The browser captures camera frames, a Python machine-learning service analyzes hand landmarks with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and OpenCV, and the browser plays the resulting chords. Sessions and musical events are stored in MongoDB and displayed in a history dashboard.
+Gesture Piano is a browser-based musical instrument that turns webcam-tracked hand gestures into chords and melody notes. The browser captures camera frames, a Python machine-learning service analyzes hand landmarks with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and OpenCV, and the browser plays the resulting chords and melody notes using Tone.js. Sessions and musical events are stored in MongoDB and displayed in a history dashboard.
 
 The project is a three-service containerized application: a Flask web app, a Flask machine-learning client, and MongoDB. The camera remains in the browser; it is not attached to a container.
 
@@ -20,6 +20,9 @@ The project is a three-service containerized application: a Flask web app, a Fla
 - Select a supported key and a major or minor scale.
 - Play scale-based chords by holding a left-hand finger pose. A pose must remain stable briefly before it changes the chord.
 - See hand-tracking information in the play-page overlay. A fist or a sufficiently long loss of the left hand silences the chord.
+- Play melody notes by pinching the right thumb and index finger.
+- Move the right hand across eight labeled musical lanes to select notes.
+- Play left-hand chords and right-hand melodies simultaneously.
 - Start and stop a session. The app stores the session's key, scale, start and end times, and dropout count.
 - Record chord and stop events in MongoDB when the musical state changes, rather than storing every frame.
 - View saved sessions, chord history, replay, and session statistics on the history page.
@@ -42,27 +45,43 @@ The following table shows the mapping in C major. Other keys and scales use the 
 | Thumb, index, and middle | 8 | C (higher octave) |
 | Fist | — | Silence |
 
+### Right-hand melody controls
+
+| Gesture | Action |
+| --- | --- |
+| Move across the eight lanes | Select a scale degree |
+| Pinch thumb and index finger | Play the selected note |
+| Move while pinching | Change the melody note |
+| Release pinch | Stop the melody note |
+| Fist | Silence |
+
+The eight lanes correspond to the selected key and scale.
+In C major, they represent C, D, E, F, G, A, B, and the higher C.
+
 ## How to play
 
 1. Open <http://localhost:8000> and allow webcam access.
 2. Open **Settings** and choose a key and major or minor scale.
 3. Press **Start** to begin a session.
 4. Hold one of the supported left-hand poses until the chord appears and plays.
-5. Make a fist to silence the chord.
-6. Press **Stop** to end and save the session.
-7. Open **History** to review its chord timeline or replay it.
+5. Move your right hand across the musical lanes and pinch to play melody notes.
+6. Release the pinch to silence the melody, or make a left-hand fist to silence the chord.
+7. Press **Stop** to end and save the session.
+8. Open **History** to review its chord timeline or replay it.
 
-### Planned features
+### Known limitations
 
-Right-hand pinch detection, musical lanes, melody-note generation, and right-hand playback are not implemented. The ML service returns hand information for the overlay, but only left-hand chord behavior is currently processed and played.
+- Right-hand melody notes are played live but are not persisted in MongoDB.
+- Saved sessions currently replay left-hand chords only.
+- Independent volume controls for each hand are planned.
 
 ## Architecture and data flow
 
 1. The play page requests webcam access and captures a JPEG frame in the browser.
 2. The browser sends the frame and active session ID to the Flask web app.
 3. The web app forwards the image and the session's stored key and scale to the ML client at `http://ml-client:5001/analyze`.
-4. The ML client uses MediaPipe hand landmarks and OpenCV image handling to identify poses and calculate the left-hand chord.
-5. The web app returns the ML response to the browser, which updates the overlay and plays the chord.
+4. The ML client uses MediaPipe hand landmarks and OpenCV image handling to identify left-hand poses, right-hand pinch gestures, and musical lanes.
+5. The web app returns the ML response to the browser, which updates the overlay and plays chords and melody notes independently.
 6. The ML client records chord and stop events in MongoDB when the left-hand musical state changes. The web app stores session records and reads the saved data for the history page.
 
 Docker Compose starts these services:
