@@ -38,8 +38,9 @@ def test_decode_jpeg_rejects_garbage():
 
 
 def test_find_hands_swaps_labels(monkeypatch):
-    """MediaPipe's label is swapped, and points and aspect come back."""
+    """With the swap on, MediaPipe's label is flipped; points and aspect come back."""
     monkeypatch.setattr(hands, "get_landmarker", lambda: fake_landmarker("Right"))
+    monkeypatch.setattr(hands, "SWAP_HANDEDNESS", True)
     found, aspect = hands.find_hands(make_jpeg())
     assert found == [{"label": "Left", "points": [(0.1, 0.2)] * 21}]
     assert aspect == 1.5
